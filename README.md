@@ -1,10 +1,3 @@
-> **0.3.0 package and tool migration:** Install `industriagents-modbus-mcp`
-> from npm (requires uv) or PyPI; the command remains `modbus-mcp`.
-> The advertised catalog now contains **7 tools**. Older tool names in
-> the examples below remain compatibility calls. See the
-> [architecture and canonical tool guide](docs/architecture.md)
-> and [release guide](docs/release.md).
-
 # Modbus MCP Server
 
 [![CI](https://github.com/IndustriAgents/MODBUS-MCP/actions/workflows/ci.yml/badge.svg)](https://github.com/IndustriAgents/MODBUS-MCP/actions/workflows/ci.yml)
@@ -43,6 +36,13 @@ MODBUS-MCP/
 Inside IndustriConnect this repository is mounted as the `MODBUS-Project/` submodule, so the same tree appears there under that name.
 
 ## Install
+
+> **0.3.0 package and tool migration:** Install `industriagents-modbus-mcp`
+> from npm (requires uv) or PyPI; the command remains `modbus-mcp`.
+> The advertised catalog now contains **7 tools**. Older tool names in
+> the examples below remain compatibility calls. See the
+> [architecture and canonical tool guide](docs/architecture.md)
+> and [release guide](docs/release.md).
 
 Requires Python 3.10+ and [uv](https://docs.astral.sh/uv/).
 
