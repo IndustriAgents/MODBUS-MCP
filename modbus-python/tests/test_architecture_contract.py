@@ -6,11 +6,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from industriconnect_core import Effect, OperationClass, Policy
 from jsonschema import Draft202012Validator
 from mcp.server.fastmcp import FastMCP
 
-from modbus_mcp.application.execution import Execution
-from modbus_mcp.domain.policy import Policy
+from modbus_mcp.domain.operations import OPERATION_CLASSES
 from modbus_mcp.protocol.contract import ContractBoundary, as_result, envelope_of, install_contract
 
 
@@ -80,6 +80,16 @@ def test_each_consolidated_mode_routes_once_with_selector_removed():
             )
 
 
+def test_every_operation_in_the_contract_has_a_class_matching_its_annotation():
+    b, _ = boundary()
+    for name, route in b.contract["routes"].items():
+        read_only = b.tools[name]["annotations"].get("readOnlyHint", False)
+        for operation in route.get("options", {name: route.get("handler")}).values():
+            expected = OperationClass.OBSERVE if read_only else OperationClass.CONTROL
+            assert OPERATION_CLASSES[operation] is expected, operation
+    assert b.contract["legacy"].keys() <= OPERATION_CLASSES.keys()
+
+
 def test_unknown_mode_and_extra_arguments_never_dispatch():
     b, calls = boundary()
     for name, route in b.contract["routes"].items():
@@ -109,43 +119,6 @@ def test_legacy_tools_cannot_bypass_read_only_or_allowlist():
     assert calls == []
 
 
-def test_instances_do_not_share_admission_or_policy():
-    a = Execution(Policy(max_in_flight=1, read_only=True))
-    b = Execution(Policy(max_in_flight=1))
-    first = a.admit("read", "read", write=False, local=False)
-    with pytest.raises(ValueError):
-        a.admit("read", "read", write=False, local=False)
-    status = a.admit("status", "status", write=False, local=True)
-    with pytest.raises(ValueError):
-        a.admit("status", "status", write=False, local=True)
-    control = b.admit("write", "write", write=True, local=False)
-    with pytest.raises(ValueError):
-        b.admit("write", "write", write=True, local=False)
-    a.finish(first, None)
-    a.finish(status, None)
-    b.finish(control, None)
-    assert (a.active, a.reserved, a.controls, b.active, b.controls) == (0, 0, 0, 0, 0)
-
-
-def test_audit_intent_precedes_dispatch_and_never_logs_payload(tmp_path):
-    path = tmp_path / "audit.jsonl"
-    e = Execution(Policy(audit_path=str(path)))
-    ticket = e.admit("write", "write", write=True, local=False)
-    assert json.loads(path.read_text())["phase"] == "intent"
-    e.finish(
-        ticket,
-        {"success": False, "data": "secret", "meta": {"outcome": "unknown", "request_sent": True}},
-    )
-    entries = [json.loads(line) for line in path.read_text().splitlines()]
-    assert entries[0]["call_id"] == entries[1]["call_id"]
-    assert entries[1]["outcome"] == "unknown"
-    assert "secret" not in path.read_text()
-    e = Execution(Policy(audit_path=str(tmp_path / "missing" / "audit")))
-    with pytest.raises(OSError):
-        e.admit("write", "write", write=True, local=False)
-    assert e.active == e.controls == 0
-
-
 def test_wire_failure_sets_is_error_and_keeps_structured_envelope():
     b, _ = boundary(Policy(allowed_tools=()))
     name = next(iter(b.tools))
@@ -164,22 +137,6 @@ def test_sdk_callbacks_use_the_contract():
     ]
 
 
-@pytest.mark.parametrize(
-    "value",
-    [
-        {"read_only": "true"},
-        {"max_in_flight": True},
-        {"max_in_flight": 0},
-        {"allowed_tools": "write"},
-        {"unknown": True},
-        {"audit_path": ""},
-    ],
-)
-def test_invalid_policy_fails_closed(value):
-    with pytest.raises(ValueError):
-        Policy.from_dict(value)
-
-
 def test_factories_snapshot_configuration_without_global_cache(monkeypatch):
     from modbus_mcp.server import create_server
 
@@ -190,19 +147,19 @@ def test_factories_snapshot_configuration_without_global_cache(monkeypatch):
     assert first.configuration[0].port == 1502
     assert second.configuration[0].port == 2502
     assert first._tool_manager is not second._tool_manager
-    assert first.contract_boundary.execution is not second.contract_boundary.execution
+    assert first.contract_boundary.guard is not second.contract_boundary.guard
 
 
 def test_only_declared_local_status_tools_use_reserved_capacity():
     b, calls = boundary(Policy(max_in_flight=1))
-    ticket = b.execution.admit("busy", "busy", write=False, local=False)
+    call = b.control.admit("busy", "read_register")
     local_names = set(b.contract["localStatusTools"])
     assert local_names <= b.tools.keys()
     for name, tool in b.tools.items():
         args = sample(tool["inputSchema"].get("oneOf", [tool["inputSchema"]])[0])
         result = envelope_of(run(b.call_tool(name, args)))
         assert result["success"] is (name in local_names), name
-    b.execution.finish(ticket, None)
+    b.guard.finish(call, None)
 
 
 def test_bounded_requests_refuse_before_dispatch_or_audit(monkeypatch):
@@ -211,7 +168,7 @@ def test_bounded_requests_refuse_before_dispatch_or_audit(monkeypatch):
     schema = b.tools[name]["inputSchema"]
     base = sample(schema.get("oneOf", [schema])[0])
     audits = []
-    monkeypatch.setattr(b.execution.audit, "record", lambda *args: audits.append(args))
+    monkeypatch.setattr(b.guard.audit, "record", lambda *args, **kwargs: audits.append(args))
     deep = []
     for _ in range(b.contract["limits"]["maxNestingDepth"] + 1):
         deep = [deep]
@@ -224,14 +181,14 @@ def test_bounded_requests_refuse_before_dispatch_or_audit(monkeypatch):
         cycle,
         oversized,
         broad,
-        "x" * (b.execution.policy.max_request_bytes + 1),
+        "x" * (b.guard.policy.max_request_bytes + 1),
     ]:
         value = envelope_of(run(b.call_tool(name, {**base, "oversized": payload})))
         assert value["success"] is False
         assert value["meta"]["code"] == "resource_limit"
         assert (value["meta"]["outcome"], value["meta"]["request_sent"]) == ("not_sent", False)
     assert calls == audits == []
-    assert b.execution.active == b.execution.controls == 0
+    assert b.guard.active == b.guard.controls == 0
 
 
 @pytest.mark.parametrize(
@@ -244,19 +201,6 @@ def test_non_json_arguments_fail_as_envelopes(payload):
     assert value["success"] is False
     assert value["meta"]["code"] == "invalid_arguments"
     assert calls == []
-
-
-def test_request_limits_include_exact_escaped_encoding_and_edges():
-    from modbus_mcp.protocol.request_limits import RequestError, validate_request
-
-    limits = {"maxNestingDepth": 2, "maxContainerItems": 2, "maxTotalValues": 4}
-    validate_request({"a": [1, 2]}, 1024, limits)
-    with pytest.raises(RequestError, match="maxNestingDepth"):
-        validate_request({"a": [[1]]}, 1024, limits)
-    with pytest.raises(RequestError, match="maxContainerItems"):
-        validate_request({"a": [1, 2, 3]}, 1024, limits)
-    with pytest.raises(RequestError, match="max_request_bytes"):
-        validate_request({"a": "\u0000" * 200}, 1024, limits)
 
 
 def test_unexpected_write_failure_is_uncertain_and_does_not_leak_payload():
@@ -275,7 +219,7 @@ def test_unexpected_write_failure_is_uncertain_and_does_not_leak_payload():
     assert value["meta"]["outcome"] == "unknown"
     assert value["meta"]["request_sent"] is None
     assert "private-payload-value" not in result.content[0].text
-    assert b.execution.active == b.execution.controls == 0
+    assert b.guard.active == b.guard.controls == 0
 
 
 @pytest.mark.parametrize("text_only", [False, True])
@@ -285,11 +229,12 @@ def test_audit_result_failure_preserves_outcome_and_text_parity(monkeypatch, tex
     schema = b.tools[name]["inputSchema"]
     args = sample(schema.get("oneOf", [schema])[0])
 
-    def record(ticket, phase, result):
+    def record(phase, **fields):
         if phase == "result":
             raise OSError("audit unavailable after send")
 
     async def written(*args):
+        b.control.authorize([Effect("1/holding/0", 1)]).use()
         result = as_result(
             {
                 "success": True,
@@ -302,13 +247,13 @@ def test_audit_result_failure_preserves_outcome_and_text_parity(monkeypatch, tex
         return result[0] if text_only else result
 
     b.original_call = written
-    monkeypatch.setattr(b.execution.audit, "record", record)
+    monkeypatch.setattr(b.guard.audit, "record", record)
     result = run(b.call_tool(name, args))
     value = envelope_of(result)
     assert json.loads(result[0][0].text) == value
     assert value["success"] is True
     assert value["meta"] == {"outcome": "written", "request_sent": True, "audit_error": True}
-    assert b.execution.active == b.execution.controls == 0
+    assert b.guard.active == b.guard.controls == 0
 
 
 def test_cancellation_releases_admission_without_retry():
@@ -332,7 +277,7 @@ def test_cancellation_releases_admission_without_retry():
         with pytest.raises(asyncio.CancelledError):
             await task
         assert len(calls) == 1
-        assert b.execution.active == b.execution.controls == 0
+        assert b.guard.active == b.guard.controls == 0
 
     run(exercise())
 
@@ -379,7 +324,7 @@ def test_native_wrapper_never_calls_post_send_validation_error_not_sent(failure)
     assert result.structuredContent["meta"]["outcome"] == "unknown"
     assert result.structuredContent["meta"]["request_sent"] is True
     assert len(sends) == 1
-    assert b.execution.active == b.execution.controls == 0
+    assert b.guard.active == b.guard.controls == 0
 
 
 def test_oversized_requests_are_not_copied_before_limit_check():

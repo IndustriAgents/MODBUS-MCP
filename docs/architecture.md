@@ -3,7 +3,8 @@
 This repository is an independent protocol MCP server. It follows OPCUA-MCP's
 instance-owned composition, explicit MCP contract and application/adapter split.
 It has no runtime dependency on another IndustriAgents protocol repository or
-on IndustriConnect-MCPs. The umbrella repository can pin this repository as a
+on IndustriConnect-MCPs. Policy, limits, permits and audit come from the
+[industriconnect-core](https://github.com/IndustriAgents/industriconnect-core) library. The umbrella repository can pin this repository as a
 submodule and launch its released command.
 
 ## Execution path
@@ -11,19 +12,20 @@ submodule and launch its released command.
 ```mermaid
 flowchart LR
   Client[MCP client] -->|stdio| Contract[Protocol contract and dispatcher]
-  Contract --> Execution[Instance policy, admission and audit]
-  Execution --> Application[Protocol application operations]
-  Application --> Adapter[Native protocol adapter]
+  Contract --> Guard[Instance policy, admission and audit]
+  Guard --> Application[Protocol application operations]
+  Application -->|write effects| Guard
+  Application -->|request and permit| Adapter[Native protocol adapter and send gate]
   Adapter --> Device[Configured endpoint or bus]
 ```
 
 `server.py` composes one server instance and its resources. `protocol/` owns
 registration, schema dispatch, SDK request context access and wire errors.
 `application/` owns reads, writes, discovery, diagnostics and metadata operations.
-`domain/` holds protocol types, error/outcome vocabulary, structural ports and
-policy values. `adapters/` contains the native driver and owns its connection,
+`domain/` holds protocol types, error/outcome vocabulary, structural ports,
+operation classes and the resolution of policy targets to registers. `adapters/` contains the native driver and owns its connection,
 retry eligibility, send tracking and cancellation fences. `infrastructure/`
-contains audit and execution-context support. Compatibility modules at the old
+contains execution-context support. Compatibility modules at the old
 Python import paths forward to the implementation rather than owning another
 connection. Some established config/codec/metadata helpers keep their root
 module paths to avoid unnecessary public import breaks.
@@ -89,6 +91,10 @@ Set `MODBUS_POLICY_FILE` to an explicit JSON policy file. Unknown fields
 and invalid types fail at server construction. Without a policy file the native
 protocol write gates continue to apply; writes are disabled by default.
 
+A version 2 file limits which registers and coils may be written, and to which
+values. See [Limiting what may be written](../modbus-python/README.md#limiting-what-may-be-written-optional).
+A file without `version` has the original format, which cannot limit targets:
+
 ```json
 {
   "read_only": true,
@@ -103,12 +109,22 @@ protocol write gates continue to apply; writes are disabled by default.
 `allowed_tools` restricts canonical tool names; `allowed_operations` restricts
 the concrete handler names in the contract's routes. Null means unrestricted;
 an empty array denies everything. Legacy names map to the same canonical
-policy, so they cannot bypass it. `read_only` also denies non-read-only
-operations such as scans or event-consuming polls. This is tool/operation
-policy, not resolved-address or engineering-value authorization. Existing
-protocol maps, value limits and write/system gates remain authoritative for
-those checks. No new OPC UA-style namespace or physical interlock semantics
-are implied for these different protocols.
+policy, so they cannot bypass it. `MODBUS_WRITES_ENABLED` is still needed, and
+neither format implies physical interlock semantics.
+
+### How a write is authorized
+
+1. The operation validates and encodes its arguments, then states its effects:
+   the targets and values the encoded registers will leave behind.
+2. The policy refuses the request unless every effect is allowed.
+3. The audit record is written. If that fails, the request is refused.
+4. The request gets a permit. `SendGate` reads the function code of the encoded
+   frame and refuses anything that is not a read unless it holds an unused permit
+   whose call is still running. A new write tool that skips the policy therefore
+   cannot send.
+
+A refusal has `meta.code` `policy_denied` and `meta.reason`, for example
+`target_not_allowed`, `value_above_max` or `value_unverifiable`.
 
 Admission rejects excess calls immediately, with one additional slot reserved
 for a local read-only diagnostic. It does not create an unbounded wait queue.
@@ -116,12 +132,15 @@ The native adapter still owns ordering and pending native I/O. Cancellation
 releases the MCP admission slot; a cancelled worker thread is not assumed to
 have stopped, and native send fences remain responsible for that case.
 
-When `audit_path` is set, a write intent is appended and fsynced before dispatch.
-Failure to persist that intent refuses dispatch. The final observed outcome is
+An `authorized` record is appended and fsynced before a write is sent, to
+`audit.path` (`audit_path` in the original format), or to stderr without one.
+Failure to persist it refuses the write. Refusals are recorded as `denied`. The final observed outcome is
 appended with the same call ID; a missing result after process failure means
 unknown, not success. Failure to persist a result is logged and marked
 `meta.audit_error`, without resending the operation or changing its outcome.
-Audit records omit payloads and credentials. Manage file retention externally;
+Records name the targets. They omit values, unless `audit.include_values` is
+set, and credentials. A file that is a symlink, belongs to another account or is
+writable by others is refused. Manage file retention externally;
 this append-only log is not a tamper-proof external audit service.
 
 Policy documents are read only from regular files, with a 64 KiB read bound and
@@ -137,13 +156,14 @@ TCP, UDP and serial/RTU use pymodbus. Four address tables remain distinct; addre
 ## Packages
 
 ```sh
-uvx --from industriagents-modbus-mcp==0.3.0 modbus-mcp
-npx -y industriagents-modbus-mcp@0.3.0
+uvx modbus-mcp-server
+npx -y modbus-mcp-server
 ```
 
-The distribution is deliberately prefixed: several generic protocol names on
-PyPI belong to other projects. Python import names and command names remain
-`modbus_mcp` and `modbus-mcp`. npm requires Node 20+ and uv; uv provisions a
+The distribution is `modbus-mcp-server`, named like OPC UA's `opcua-mcp-server`.
+0.3.0 and earlier were published as `industriagents-modbus-mcp`.
+The Python import name remains `modbus_mcp`, and both `modbus-mcp` and `modbus-mcp-server`
+start the server. npm requires Node 20+ and uv; uv provisions a
 compatible Python on first run. npm bundles a version-checked wheel and passes
 stdio, signals, environment and CLI arguments through to it. Network access is
 needed on first use to resolve Python dependencies. Native drivers/permissions
@@ -155,7 +175,8 @@ because a native dependency or device is unavailable.
 The regression suite retains native-send counting, reply-loss, cancellation,
 configuration-gate and stdio checks. New architecture tests exercise all
 consolidated routes, unknown/mixed arguments, legacy-policy bypass, independent
-admission state, durable intent failure and MCP error envelopes. npm tests
+admission state, durable audit failure and MCP error envelopes. The core's
+conformance kit runs against this server's own write tools. npm tests
 check the bundled version, argument boundaries, exit status and missing-uv
 errors. See [release.md](release.md) for the registry workflow.
 
@@ -185,6 +206,7 @@ when no result was observed.
 
 The CLI resolves `MODBUS_POLICY_FILE` together with connection settings after
 `--env-file`, and reports invalid policies as configuration errors on stderr.
+Setting it in the implicit project `.env` is such an error.
 Importing the compatibility server does not load process policy. Independent
 `create_server(configuration, policy)` instances may receive an explicit policy.
 The implicit project `.env` lookup recognizes both the current distribution

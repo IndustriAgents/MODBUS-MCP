@@ -9,6 +9,7 @@ from pathlib import Path
 import anyio
 import anyio.lowlevel
 from dotenv import dotenv_values
+from industriconnect_core import Policy, Refusal
 from mcp.server.fastmcp import Context, FastMCP
 
 from . import __version__
@@ -24,10 +25,10 @@ from .adapters.transport import _sent_since as _sent_since
 from .adapters.transport import _unit as _unit
 from .adapters.transport import _unit_kwarg_for as _unit_kwarg_for
 from .adapters.transport import _with_timeout as _with_timeout
+from .application.control import WriteControl
 from .application.diagnostics import list_tags as list_tags
 from .application.diagnostics import ping as ping
 from .application.diagnostics import read_device_information as read_device_information
-from .application.execution import Execution
 from .application.read import _chunked_read as _chunked_read
 from .application.read import _read_typed as _read_typed
 from .application.read import read_coils as read_coils
@@ -89,7 +90,7 @@ from .domain.model import _span_error as _span_error
 from .domain.model import _unknown_tag as _unknown_tag
 from .domain.model import _unscale as _unscale
 from .domain.model import reply_check as reply_check
-from .domain.policy import Policy
+from .infrastructure.control_context import _ADMITTED
 from .infrastructure.control_context import _CALL as _CALL
 from .infrastructure.control_context import DEADLINE_BACKSTOP as DEADLINE_BACKSTOP
 from .infrastructure.control_context import _abandoned as _abandoned
@@ -99,6 +100,7 @@ from .infrastructure.control_context import _limit as _limit
 from .infrastructure.control_context import _remaining as _remaining
 from .infrastructure.control_context import _why_not_send as _why_not_send
 from .infrastructure.control_context import run_with_deadline as run_with_deadline
+from .protocol.contract import policy_from
 from .protocol.hints import DEVICE_WRITE as DEVICE_WRITE
 from .protocol.hints import READ_ONLY as READ_ONLY
 from .protocol.server import _UNDELIVERABLE as _UNDELIVERABLE
@@ -110,9 +112,13 @@ from .state import AppContext, OperationContext
 _config: tuple[Settings, dict[str, Tag]] | None = None
 GATE_VARIABLES = ("MODBUS_WRITES_ENABLED",)
 OWN_EXTRAS = ("REGISTER_MAP_FILE",)
+# With a version 2 policy these decide which registers its limits apply to.
+TARGET_VARIABLES = ("REGISTER_MAP_FILE", "MODBUS_DEFAULT_SLAVE_ID")
 PACKAGE_DIR = Path(__file__).resolve().parent
 _EXPORT_PREFIX = re.compile("^\\s*export\\s+", re.IGNORECASE)
-_PROJECT_NAME = re.compile('^name\\s*=\\s*"(?:industriagents-)?modbus-mcp"\\s*$', re.MULTILINE)
+_PROJECT_NAME = re.compile(
+    '^name\\s*=\\s*"(?:modbus-mcp-server|industriagents-modbus-mcp|modbus-mcp)"\\s*$', re.MULTILINE
+)
 
 
 def implicit_dotenv(package_dir: Path = PACKAGE_DIR) -> Path | None:
@@ -120,7 +126,8 @@ def implicit_dotenv(package_dir: Path = PACKAGE_DIR) -> Path | None:
 
     It is found relative to the package source (src/modbus_mcp -> ../../.env) and
     only when that directory is this project (its pyproject.toml names
-    industriagents-modbus-mcp, or its legacy modbus-mcp name). Never the working
+    modbus-mcp-server, or its earlier names industriagents-modbus-mcp and
+    modbus-mcp). Never the working
     directory or a parent directory: the working
     directory is wherever the MCP client launched the server, which may be an
     untrusted project, and settings such as the host or the tag map decide where
@@ -169,7 +176,14 @@ def _warn(message: str) -> None:
 
 
 def read_environment(env_file: str | None = None) -> dict[str, str]:
-    """The variables the settings are read from, without changing os.environ.
+    """The variables the settings are read from; see _read_environment."""
+    return _read_environment(env_file)[0]
+
+
+def _read_environment(env_file: str | None = None) -> tuple[dict[str, str], set[str]]:
+    """The settings' variables, and which of them came from the implicit .env.
+
+    os.environ is not changed.
 
     Highest precedence first: the process environment; `env_file` (--env-file),
     honoured in full; the implicit .env (implicit_dotenv()), which may only set
@@ -186,8 +200,9 @@ def read_environment(env_file: str | None = None) -> dict[str, str]:
             env.setdefault(key, value)
     found = implicit_dotenv()
     if found is None or (env_file and os.path.realpath(found) == os.path.realpath(env_file)):
-        return env
+        return env, set()
     values = _read_env_file(found)
+    implicit: set[str] = set()
     for gate in sorted((set(values) | _gates_in(found)) & set(GATE_VARIABLES)):
         _warn(
             "ignoring "
@@ -212,14 +227,39 @@ def read_environment(env_file: str | None = None) -> dict[str, str]:
                 ")"
             )
             continue
-        env.setdefault(key, value)
-    return env
+        if key not in env:
+            env[key] = value
+            implicit.add(key)
+    return env, implicit
 
 
 def load_config(env_file: str | None = None) -> tuple[Settings, dict[str, Tag]]:
     """Read the settings (see read_environment) and the tag map."""
     settings = Settings.from_env(read_environment(env_file))
     return (settings, load_tag_map(settings.register_map_file))
+
+
+def load_all(env_file: str | None = None) -> tuple[Settings, dict[str, Tag], Policy]:
+    """The settings, tag map and policy, from one reading of the environment.
+
+    The implicit .env may not choose the policy. Ignoring such a line would start the
+    server without the limits its author expected, so it is an error instead.
+    """
+    env, implicit = _read_environment(env_file)
+    if "MODBUS_POLICY_FILE" in implicit:
+        raise ConfigError(
+            "MODBUS_POLICY_FILE may not be set in the automatically loaded .env; set it in "
+            "the process environment or in a file given with --env-file"
+        )
+    policy = policy_from(env)
+    moved = sorted(implicit & set(TARGET_VARIABLES))
+    if policy.targets is not None and moved:
+        raise ConfigError(
+            f"{', '.join(moved)} may not be set in the automatically loaded .env when the "
+            "policy limits targets; set it in the process environment or with --env-file"
+        )
+    settings = Settings.from_env(env)
+    return (settings, load_tag_map(settings.register_map_file), policy)
 
 
 def _app(ctx: Context) -> AppContext:
@@ -234,8 +274,22 @@ async def app_lifespan(server: FastMCP) -> AsyncIterator[AppContext]:
     device answers, the device tools return success: false "cannot reach device
     at ..."; every call tries to connect again (see _retry_call/_reconnect).
     """
-    settings, tags = server.configuration or (_config if _config is not None else load_config())
-    gate = SendGate(lambda: getattr(server, "client_gone", False))
+    boundary = getattr(server, "contract_boundary", None)
+    configuration = server.configuration or _config
+    if configuration is None:
+        # Started by something other than main(), such as `mcp run`.
+        settings, tags, policy = load_all()
+        if boundary is not None:
+            boundary.control = WriteControl(policy, settings, tags)
+    else:
+        settings, tags = configuration
+    control = boundary.control if boundary is not None else None
+    if control is not None and settings.writes_enabled:
+        for warning in control.guard.startup_warnings():
+            log.warning(warning)
+    gate = SendGate(
+        lambda: getattr(server, "client_gone", False), serial=settings.modbus_type == "serial"
+    )
     client = _make_client(settings, gate)
     gate.client = client
     try:
@@ -259,6 +313,7 @@ async def app_lifespan(server: FastMCP) -> AsyncIterator[AppContext]:
             frames_sent=lambda: gate.sent,
             last_reply=lambda: bytes(gate.rx),
             closing=lambda: getattr(server, "client_gone", False),
+            control=control,
         )
     finally:
         client.close()
@@ -287,14 +342,11 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     global _config
     try:
-        environment = read_environment(args.env_file)
-        settings = Settings.from_env(environment)
-        _config = (settings, load_tag_map(settings.register_map_file))
+        settings, tags, policy = load_all(args.env_file)
+        _config = (settings, tags)
         # Resolve policy alongside connection settings, after --env-file. The
         # compatibility module instance must not capture import-time settings.
-        mcp.contract_boundary.execution = Execution.from_environment(
-            "modbus", environment=environment
-        )
+        mcp.contract_boundary.control = WriteControl(policy, settings, tags)
     except (ValueError, OSError) as exc:
         sys.stderr.write(f"modbus-mcp: configuration error: {exc}\n")
         raise SystemExit(2) from None
@@ -330,10 +382,28 @@ def _make_server(configuration=None, policy=None):
 
 def create_server(configuration=None, policy=None):
     """Build an independent instance with a configuration snapshot."""
-    return _make_server(configuration if configuration is not None else load_config(), policy)
+    if configuration is None:
+        settings, tags, found = load_all()
+        configuration, policy = (settings, tags), policy or found
+    return _make_server(configuration, policy)
 
 
 mcp = _make_server(policy=Policy())
+
+
+async def _admitted_write(fn, bound, control: WriteControl):
+    """A write function called from Python rather than MCP: same policy, same audit."""
+    try:
+        call = control.admit(fn.__name__, fn.__name__)
+    except Refusal as refusal:
+        return refusal.envelope()
+    result = None
+    try:
+        with control.running(call):
+            result = await fn(*bound.args, **bound.kwargs)
+        return result
+    finally:
+        control.guard.finish(call, result)
 
 
 def _legacy_context_call(fn):
@@ -348,6 +418,8 @@ def _legacy_context_call(fn):
         ctx = bound.arguments.get("ctx")
         if ctx is not None and (not isinstance(ctx, OperationContext)):
             bound.arguments["ctx"] = context_for(ctx)
+            if fn.__name__ in WRITE_TOOLS and _ADMITTED.get() is None:
+                return await _admitted_write(fn, bound, _app(ctx).control)
         return await fn(*bound.args, **bound.kwargs)
 
     return adapted

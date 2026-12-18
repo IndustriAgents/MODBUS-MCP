@@ -8,6 +8,7 @@ from typing import Any
 
 import anyio
 import anyio.lowlevel
+from industriconnect_core import PermitError
 from pymodbus.client import AsyncModbusSerialClient, AsyncModbusTcpClient, AsyncModbusUdpClient
 from pymodbus.exceptions import ConnectionException, ModbusException
 
@@ -15,6 +16,7 @@ from ..config import Settings
 from ..domain.model import READ_REPLY_MISMATCH, WRITE_NO_REPLY, WRITE_REPLY_MISMATCH
 from ..infrastructure.control_context import (
     _CALL,
+    _PERMIT,
     _abandoned,
     _deadline_error,
     _limit,
@@ -34,6 +36,8 @@ class NotConnected(RequestNotSent):
 
 
 _RX_KEEP = 512
+# Function codes that only read. Anything else needs a permit to leave.
+_READ_FUNCTIONS = frozenset({1, 2, 3, 4, 43})
 
 
 class SendGate:
@@ -50,12 +54,18 @@ class SendGate:
     otherwise drop the frame silently. Otherwise it counts the frame, so an
     unchanged count means nothing went out.
 
+    Any function code that is not a read also needs the permit the policy gave this
+    request (see application.request). It is checked here, on the encoded frame, so a
+    tool that forgets to ask cannot send, and used up here, so one permit sends once.
+
     trace_packet(False, data) is called with the bytes received; the gate keeps
     those that arrived since the last send (`rx`).
     """
 
-    def __init__(self, closing: Callable[[], bool] = lambda: False) -> None:
+    def __init__(self, closing: Callable[[], bool] = lambda: False, serial: bool = False) -> None:
         self.sent = 0
+        # RTU frames start unit, function; TCP and UDP frames have a 7-byte header.
+        self._function_at = 1 if serial else 7
         self.client: Any = None
         self.rx = bytearray()
         self._closing = closing
@@ -71,6 +81,15 @@ class SendGate:
         context = getattr(self.client, "ctx", None)
         if context is not None and (not getattr(context, "transport", None)):
             raise NotConnected("not connected (the connection was closed)")
+        function = data[self._function_at : self._function_at + 1]
+        if not function or function[0] not in _READ_FUNCTIONS:
+            permit = _PERMIT.get()
+            if permit is None:
+                raise RequestNotSent("the write was not authorized")
+            try:
+                permit.use()
+            except PermitError as exc:
+                raise RequestNotSent(str(exc)) from None
         self.sent += 1
         self.rx = bytearray()
         state = _CALL.get()

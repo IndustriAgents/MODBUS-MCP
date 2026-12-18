@@ -10,28 +10,30 @@ from conftest import make_ctx
 
 from modbus_mcp import cli
 
+READ = bytes(7) + b"\x03"  # TCP header, then a read function code
+
 
 def test_the_send_gate_refuses_when_the_call_may_no_longer_send() -> None:
     async def scenario():
         closing = False
         gate = cli.SendGate(lambda: closing)
-        assert gate(True, b"x") == b"x" and gate.sent == 1  # no call in progress
+        assert gate(True, READ) == READ and gate.sent == 1  # no call in progress
 
         state = cli._CallState.start(10)
         token = cli._CALL.set(state)
         try:
-            gate(True, b"x")
+            gate(True, READ)
             assert state.sent and gate.sent == 2
             state.cancelled = True
             with pytest.raises(cli.RequestNotSent, match="cancelled"):
-                gate(True, b"x")
+                gate(True, READ)
             state.cancelled, state.expires = False, 0  # deadline passed
             with pytest.raises(cli.RequestNotSent, match="deadline"):
-                gate(True, b"x")
+                gate(True, READ)
             state.expires = asyncio.get_running_loop().time() + 10
             closing = True
             with pytest.raises(cli.RequestNotSent, match="disconnected"):
-                gate(True, b"x")
+                gate(True, READ)
             assert gate(False, b"reply") == b"reply"  # received data is never refused
         finally:
             cli._CALL.reset(token)

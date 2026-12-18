@@ -1,11 +1,12 @@
 {
-  "name": "industriagents-modbus-mcp",
+  "name": "modbus-mcp-server",
   "version": "0.3.0",
   "description": "Independent MODBUS MCP server; versioned Python wheel launcher (requires uv).",
   "license": "MIT",
   "type": "module",
   "bin": {
-    "modbus-mcp": "bin/cli.mjs"
+    "modbus-mcp": "bin/cli.mjs",
+    "modbus-mcp-server": "bin/cli.mjs"
   },
   "files": [
     "bin/",

@@ -107,7 +107,8 @@ class FakeClient:
         if not self.connected:
             raise ConnectionException("Not connected[fake]")
         if self.trace_packet is not None:
-            self.trace_packet(True, b"")
+            # A 7-byte TCP header, then the function code the gate looks at.
+            self.trace_packet(True, bytes(7) + bytes([self.FUNCTION_CODES[name]]))
         self.sent.append((name, kwargs))
         address, count = kwargs.get("address", 0), kwargs.get("count", 1)
         if address < 0 or address + count > self.SIZE:

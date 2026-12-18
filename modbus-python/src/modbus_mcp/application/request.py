@@ -1,5 +1,7 @@
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
+
+from industriconnect_core import Effect, Permit, Refusal
 
 from ..domain.model import (
     MAY_HAVE_BEEN_APPLIED,
@@ -10,6 +12,7 @@ from ..domain.model import (
     _is_error,
     _make_result,
 )
+from ..infrastructure.control_context import _PERMIT
 from ..state import AppContext
 
 
@@ -21,20 +24,25 @@ async def _request(
     meta: dict,
     *,
     check: Callable[[Any], dict[str, Any] | None],
-    write: bool = False,
+    permit: Permit | None = None,
 ) -> tuple[Any, dict[str, Any] | None]:
     """One request with retries. Returns (response, None) or (None, failure envelope).
 
     Adds duration_ms and attempts (and the cause of a failure) to `meta` in place.
     `check` (see reply_check) decides whether a reply belongs to this request.
-    `write=True` sends the request at most once (see _retry_call) and sets
+    A request with a permit is a write: it is sent at most once (see _retry_call) and sets
     meta.outcome/request_sent; a reply that does not match is "unknown", not
     "written" or "rejected".
     """
+    write = permit is not None
     details: dict[str, Any] = {}
-    result, err, duration_ms, attempts = await ctx.transport.request(
-        ctx, app, op, call, write=write, details=details, check=check
-    )
+    token = _PERMIT.set(permit)  # SendGate uses it up as the frame leaves
+    try:
+        result, err, duration_ms, attempts = await ctx.transport.request(
+            ctx, app, op, call, write=write, details=details, check=check
+        )
+    finally:
+        _PERMIT.reset(token)
     meta.update(duration_ms=round(duration_ms, 3), attempts=attempts)
     if err is not None:
         meta.update(details)
@@ -61,3 +69,21 @@ async def _request(
     if write:
         meta.update(outcome="written", request_sent=True)
     return (result, None)
+
+
+async def _write(
+    ctx: Any,
+    app: AppContext,
+    op: str,
+    call: Callable[[], Awaitable[Any]],
+    meta: dict,
+    effects: Sequence[Effect],
+    *,
+    check: Callable[[Any], dict[str, Any] | None],
+) -> tuple[Any, dict[str, Any] | None]:
+    """_request for a write: ask the policy about its effects first."""
+    try:
+        permit = app.control.authorize(effects)
+    except Refusal as refusal:
+        return (None, refusal.envelope(meta))
+    return await _request(ctx, app, op, call, meta, check=check, permit=permit)
