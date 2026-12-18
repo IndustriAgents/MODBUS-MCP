@@ -240,7 +240,8 @@ def test_an_unexpected_failure_after_sending_is_unknown(client) -> None:
 
 def test_the_frame_counter_counts_only_frames_being_sent() -> None:
     counter = cli.SendGate()
-    assert counter(True, b"\x01") == b"\x01" and counter(False, b"\x02") == b"\x02"
+    read = bytes(7) + b"\x03"
+    assert counter(True, read) == read and counter(False, b"\x02") == b"\x02"
     assert counter.sent == 1
 
 

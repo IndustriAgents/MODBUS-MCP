@@ -2,6 +2,9 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from industriconnect_core import Policy
+
+from .application.control import WriteControl
 from .config import Settings, Tag
 from .domain.ports import ModbusClientPort, ModbusTransportPort
 
@@ -18,6 +21,11 @@ class AppContext:
     closing: Callable[[], bool] = lambda: False
     last_reply: Callable[[], bytes] | None = None
     quiet_until: float = 0.0
+    control: WriteControl | None = None
+
+    def __post_init__(self) -> None:
+        if self.control is None:
+            self.control = WriteControl(Policy(), self.settings, self.tags)
 
 
 @dataclass

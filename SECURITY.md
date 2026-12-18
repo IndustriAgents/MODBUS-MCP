@@ -65,6 +65,13 @@ What it does not check: there is no per-register allowlist and no
 engineering-range check. When writes are enabled, any address the device
 accepts can be written with any value that fits the register.
 
+### Limiting writes to listed targets
+
+With writes enabled, a version 2 policy file (`MODBUS_POLICY_FILE`) limits them to
+listed registers and coils and to given values. See
+[Limiting what may be written](modbus-python/README.md#limiting-what-may-be-written-optional).
+Without one, any address can be written.
+
 ### A write is sent at most once
 
 pymodbus re-sends a request on a timeout unless told not to; this server

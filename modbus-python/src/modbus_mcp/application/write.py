@@ -4,7 +4,7 @@ from typing import Annotated, Any
 from pydantic import Field
 
 from .. import codec
-from ..application.request import _request
+from ..application.request import _write
 from ..domain.model import (
     MAX_WRITE_COILS,
     MAX_WRITE_REGISTERS,
@@ -44,7 +44,8 @@ async def write_register(
 
     op = f"write_register addr={address} slave={slave_id}"
     check = reply_check(6, echo={"address": address, "registers": [value]})
-    _, failure = await _request(ctx, app, op, _call, meta, check=check, write=True)
+    effects = app.control.targets.registers(slave_id, address, [value])
+    _, failure = await _write(ctx, app, op, _call, meta, effects, check=check)
     if failure:
         return failure
     await ctx.info(f"Wrote register {address} on slave {slave_id}")
@@ -73,7 +74,8 @@ async def write_coil(
     op = f"write_coil addr={address} slave={slave_id}"
     pdu = struct.pack(">BHH", 5, address, 65280 if value else 0)
     check = reply_check(5, echo={"address": address, "bits": [value]}, raw=(pdu, app.last_reply))
-    _, failure = await _request(ctx, app, op, _call, meta, check=check, write=True)
+    effects = app.control.targets.coils(slave_id, address, [value])
+    _, failure = await _write(ctx, app, op, _call, meta, effects, check=check)
     if failure:
         return failure
     await ctx.info(f"Wrote coil {address} on slave {slave_id}")
@@ -119,7 +121,8 @@ async def write_registers(
 
     op = f"write_registers addr={address} n={len(values)} slave={slave_id}"
     check = reply_check(16, echo={"address": address, "count": len(values)})
-    _, failure = await _request(ctx, app, op, _call, meta, check=check, write=True)
+    effects = app.control.targets.registers(slave_id, address, values)
+    _, failure = await _write(ctx, app, op, _call, meta, effects, check=check)
     if failure:
         return failure
     await ctx.info(f"Wrote {len(values)} registers starting at {address} on slave {slave_id}")
@@ -159,7 +162,8 @@ async def write_coils_bulk(
 
     op = f"write_coils addr={address} n={len(values)} slave={slave_id}"
     check = reply_check(15, echo={"address": address, "count": len(values)})
-    _, failure = await _request(ctx, app, op, _call, meta, check=check, write=True)
+    effects = app.control.targets.coils(slave_id, address, values)
+    _, failure = await _write(ctx, app, op, _call, meta, effects, check=check)
     if failure:
         return failure
     await ctx.info(f"Wrote {len(values)} coils starting at {address} on slave {slave_id}")
@@ -193,7 +197,8 @@ async def mask_write_register(
     op = f"mask_write_register addr={address} slave={slave_id}"
     echo = {"address": address, "and_mask": and_mask, "or_mask": or_mask}
     check = reply_check(22, echo=echo)
-    _, failure = await _request(ctx, app, op, _call, meta, check=check, write=True)
+    effects = app.control.targets.masked_register(slave_id, address)
+    _, failure = await _write(ctx, app, op, _call, meta, effects, check=check)
     if failure:
         return failure
     await ctx.info(f"Mask write register {address} on slave {slave_id}")
@@ -300,14 +305,14 @@ async def readwrite_registers(
             **ctx.transport.unit(client, slave_id),
         )
 
-    response, failure = await _request(
+    response, failure = await _write(
         ctx,
         app,
         f"readwrite_registers slave={slave_id}",
         _call,
         meta,
+        app.control.targets.registers(slave_id, write_address, values),
         check=reply_check(23, registers=read_count),
-        write=True,
     )
     if failure:
         return failure

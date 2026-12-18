@@ -354,11 +354,9 @@ def test_main_resolves_policy_from_explicit_env_file(no_modbus_env, tmp_path):
     environment.write_text(f"MODBUS_POLICY_FILE={policy}\n")
     observed = []
     no_modbus_env.setattr(cli, "_config", None)
+    no_modbus_env.setattr(cli.mcp.contract_boundary, "control", cli.mcp.contract_boundary.control)
     no_modbus_env.setattr(
-        cli.mcp.contract_boundary, "execution", cli.mcp.contract_boundary.execution
-    )
-    no_modbus_env.setattr(
-        cli.mcp, "run", lambda: observed.append(cli.mcp.contract_boundary.execution.policy)
+        cli.mcp, "run", lambda: observed.append(cli.mcp.contract_boundary.guard.policy)
     )
     cli.main(["--env-file", str(environment)])
     assert observed[0].read_only is True
@@ -458,3 +456,37 @@ def test_load_tag_map_errors(tmp_path) -> None:
     good = tmp_path / "good.json"
     good.write_text(json.dumps({"Valve": {"table": "holding", "address": 0}}))
     assert load_tag_map(str(good))["Valve"].address == 0
+
+
+@pytest.fixture
+def implicit_env(no_modbus_env, tmp_path):
+    """Write the automatically loaded .env and return the function that does it."""
+
+    def write(text: str) -> None:
+        path = tmp_path / "implicit.env"
+        path.write_text(text)
+        no_modbus_env.setattr(cli, "implicit_dotenv", lambda *a, **k: path)
+
+    return write
+
+
+def test_the_implicit_env_may_not_choose_the_policy(implicit_env, no_modbus_env, tmp_path) -> None:
+    policy = tmp_path / "policy.json"
+    policy.write_text('{"read_only": true}')
+    implicit_env(f"MODBUS_POLICY_FILE={policy}\n")
+    with pytest.raises(ConfigError, match="MODBUS_POLICY_FILE may not be set"):
+        cli.load_all()
+    no_modbus_env.setenv("MODBUS_POLICY_FILE", str(policy))  # the process environment wins
+    assert cli.load_all()[2].read_only is True
+
+
+@pytest.mark.parametrize("line", ["MODBUS_DEFAULT_SLAVE_ID=2", "REGISTER_MAP_FILE=/tags.json"])
+def test_the_implicit_env_may_not_move_the_limits(
+    implicit_env, no_modbus_env, tmp_path, line
+) -> None:
+    policy = tmp_path / "policy.json"
+    policy.write_text('{"version": 2}')
+    no_modbus_env.setenv("MODBUS_POLICY_FILE", str(policy))
+    implicit_env(line + "\n")
+    with pytest.raises(ConfigError, match=line.split("=")[0]):
+        cli.load_all()

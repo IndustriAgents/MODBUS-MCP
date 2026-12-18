@@ -6,6 +6,7 @@ from typing import Any
 
 import anyio
 import anyio.lowlevel
+from industriconnect_core import Call, Permit
 
 
 @dataclass
@@ -29,6 +30,14 @@ class _CallState:
 
 _CALL: contextvars.ContextVar[_CallState | None] = contextvars.ContextVar(
     "modbus_mcp_call", default=None
+)
+# The admitted call that writes are authorized under, and the permit for the request
+# being sent now. Context variables, so concurrent calls cannot use each other's.
+_ADMITTED: contextvars.ContextVar[Call | None] = contextvars.ContextVar(
+    "modbus_mcp_admitted", default=None
+)
+_PERMIT: contextvars.ContextVar[Permit | None] = contextvars.ContextVar(
+    "modbus_mcp_permit", default=None
 )
 DEADLINE_BACKSTOP = 2.0
 

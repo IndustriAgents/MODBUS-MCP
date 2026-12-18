@@ -95,6 +95,7 @@ The configuration is checked when it is read. An invalid value (a port that is n
 | `MODBUS_TOOL_TIMEOUT`      | Per-request timeout (seconds; unset or `0` = none) | unset             | —        |
 | `MODBUS_CALL_TIMEOUT`      | Overall deadline for one tool call, in seconds, from the moment the call starts: it covers waiting behind other calls, reconnecting and every request of the call (one deadline, never restarted per request). On expiry a read fails cleanly, a write that went out is `unknown`, a write still waiting is `not_sent` and never sent | `30` | — |
 | `MODBUS_WRITES_ENABLED`    | Allow the write tools (`true`/`false`, also `1`/`0`, `yes`/`no`, `on`/`off`). Only from the process environment or `--env-file`; ignored in the automatically loaded `.env` | `false` | — |
+| `MODBUS_POLICY_FILE` | Policy file that limits what may be written, see [below](#limiting-what-may-be-written-optional). Not allowed in the automatically loaded `.env` | (no limits) | — |
 | `REGISTER_MAP_FILE`        | Path to JSON tag map file                       | unset                | —        |
 
 ### Example `.env` File
@@ -279,6 +280,39 @@ Tools:
     { "tool": "write_tag", "parameters": { "name": "PumpSpeed", "value": 42.5 } }
     ```
   - Input and discrete-input tags are read-only.
+
+### Limiting what may be written (optional)
+
+`MODBUS_WRITES_ENABLED=true` on its own lets the model write any address. A policy file limits it to the targets and values you list. Set `MODBUS_POLICY_FILE` to its path:
+
+```json
+{
+  "version": 2,
+  "read_only": false,
+  "audit": { "path": "/var/log/modbus-mcp.jsonl" },
+  "control": {
+    "targets": [
+      { "target": { "tag": "valve_position" }, "min": 0, "max": 100 },
+      { "target": { "unit": 1, "table": "holding", "address": 5 }, "enum": [0, 1, 2] },
+      { "target": { "unit": 1, "table": "coil", "address": 0 }, "enum": [true, false] },
+      { "target": { "unit": 1, "table": "holding", "address": 40, "dtype": "float32" }, "min": 0, "max": 60 }
+    ]
+  }
+}
+```
+
+- A write needs both `MODBUS_WRITES_ENABLED=true` and a policy that allows it. `read_only` is `true` unless the file says otherwise.
+- Limits apply to the address, whichever tool is used, and to the registers about to be sent. They are in engineering units, after the tag's scale and offset.
+- If one register or coil in a request is not listed or is out of range, nothing in that request is sent. The result has `meta.reason`, such as `value_above_max` or `target_not_allowed`.
+- Each target needs `min`, `max`, `enum`, or `"any_value": true` to allow anything. `mask_write_register` needs `any_value`, because its result depends on what the register holds. So does writing only part of a 32- or 64-bit value.
+- An address target takes the tag map's `dtype`, `byteorder`, `wordorder`, `scale`, `offset` and `count` (default: one `uint16`).
+- A mistake in the file, such as an unknown tag or two overlapping targets, stops the server at startup.
+- Each write is recorded in the audit file before it is sent, without its value. If the record cannot be written, the write is refused. Without `audit.path`, records go to stderr.
+- `MODBUS_POLICY_FILE` may not come from the automatically loaded `.env`. With a version 2 policy, neither may `REGISTER_MAP_FILE` or `MODBUS_DEFAULT_SLAVE_ID`, because they decide which registers the limits apply to. The server refuses to start instead of ignoring them.
+
+**Check your device for aliases.** Some devices expose the same memory at several addresses, tables or unit ids. The server cannot see that, so a limit on one does not cover the others; they are refused only because they are not listed.
+
+A policy file without `version` still works but cannot limit targets. The server warns at startup when writes are enabled without target limits, and a later release will refuse them. This is an access control, not a safety function.
 
 ## Testing
 

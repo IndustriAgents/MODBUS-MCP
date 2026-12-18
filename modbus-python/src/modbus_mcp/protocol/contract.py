@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+from collections.abc import Mapping
 from importlib.resources import files
 from typing import Any
 
+from industriconnect_core import Policy, Refusal, RequestError, load_policy, validate_request
 from jsonschema import Draft202012Validator
 from mcp.types import CallToolResult, TextContent, Tool
 
-from ..application.execution import Execution
-from .request_limits import RequestError, validate_request
+from ..application.control import WriteControl
+from ..config import Settings
 from .value_encoding import encode_integers
 
 log = logging.getLogger(__name__)
@@ -41,6 +44,11 @@ def as_result(value: dict[str, Any]) -> tuple:
     return ([TextContent(type="text", text=json.dumps(value))], value)
 
 
+def policy_from(environment: Mapping[str, str]) -> Policy:
+    filename = environment.get("MODBUS_POLICY_FILE")
+    return load_policy(filename) if filename else Policy()
+
+
 class ContractBoundary:
     def __init__(self, server: Any, policy=None):
         package = __package__.split(".")[0]
@@ -51,25 +59,32 @@ class ContractBoundary:
         self.legacy_validators = {
             n: Draft202012Validator(s) for n, s in self.contract["legacySchemas"].items()
         }
-        self.execution = Execution.from_environment(self.contract["protocol"], policy)
+        settings, tags = getattr(server, "configuration", None) or (Settings(), {})
+        self.control = WriteControl(policy or policy_from(os.environ), settings, tags)
         self.server = server
+
+    @property
+    def guard(self):
+        return self.control.guard
 
     async def list_tools(self):
         return [Tool(**t) for t in self.tools.values()]
 
-    def refusal(self, name, reason, code="invalid_arguments"):
+    def refusal(self, name, error, code="invalid_arguments", reason=None):
         canonical = self.contract["legacy"].get(name, name)
         write = not self.tools.get(canonical, {}).get("annotations", {}).get("readOnlyHint", False)
         meta = {"tool": name, "code": code}
+        if reason is not None:
+            meta["reason"] = reason
         if write:
             meta.update(outcome="not_sent", request_sent=False)
-        return as_result({"success": False, "data": None, "error": reason, "meta": meta})
+        return as_result({"success": False, "data": None, "error": error, "meta": meta})
 
     async def call_tool(self, name, arguments=None):
         arguments = {} if arguments is None else arguments
         try:
             validate_request(
-                arguments, self.execution.policy.max_request_bytes, self.contract["limits"]
+                arguments, self.guard.policy.max_request_bytes, self.contract["limits"]
             )
         except RequestError as exc:
             return self.refusal(name, str(exc), exc.code)
@@ -138,12 +153,13 @@ class ContractBoundary:
         write = not definition.get("annotations", {}).get("readOnlyHint", False)
         local = canonical in self.contract["localStatusTools"]
         try:
-            ticket = self.execution.admit(canonical, handler, write=write, local=local)
-        except (ValueError, OSError) as exc:
-            return self.refusal(name, str(exc), "policy_denied")
+            call = self.control.admit(canonical, handler, local=local)
+        except Refusal as exc:
+            return self.refusal(name, str(exc), "policy_denied", exc.reason)
         result = None
         try:
-            result = await self.original_call(handler, forwarded)
+            with self.control.running(call):
+                result = await self.original_call(handler, forwarded)
         except Exception:
             # An arbitrary adapter/SDK failure cannot prove that native dispatch
             # did not happen. Never encourage a retry by guessing not_sent.
@@ -163,7 +179,7 @@ class ContractBoundary:
             # Audit the observed result; never turn an audit failure after sending
             # into a not_sent result, and never repeat an uncertain operation.
             value = envelope_of(result)
-            self.execution.finish(ticket, value)
+            self.guard.finish(call, value)
         # Audit failures may annotate the result after the handler serialized
         # its text. Rebuild both views from the same observed envelope.
         return as_result(value) if value is not None else result

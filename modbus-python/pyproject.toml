@@ -5,6 +5,8 @@ description = "An MCP server that standardizes and contextualizes Modbus data, e
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
+    # Policy, limits, permits and audit shared by the IndustriConnect servers.
+    "industriconnect-core>=0.2.0a1,<0.3",
     "jsonschema>=4.23,<5",
     # mcp 2.x removed mcp.server.fastmcp, which this server is built on. Up to
     # 1.12.2 a client's notifications/cancelled left the session unable to answer
@@ -33,6 +35,11 @@ dev = [
     "pytest>=8",
     "ruff>=0.16",
 ]
+
+# Not on PyPI yet. Replace with the published release before releasing this package:
+# an installed wheel ignores this table.
+[tool.uv.sources]
+industriconnect-core = { git = "https://github.com/IndustriAgents/industriconnect-core", rev = "eed5e0aba44c" }
 
 [build-system]
 requires = ["hatchling"]

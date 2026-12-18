@@ -2,13 +2,15 @@ import decimal
 import logging
 import math
 from collections.abc import Callable
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import Field
 
 from .. import codec
 from ..config import Tag
-from ..state import AppContext
+
+if TYPE_CHECKING:
+    from ..state import AppContext
 
 log = logging.getLogger("modbus_mcp")
 WRITES_DISABLED = (
@@ -104,7 +106,7 @@ def _not_sent(error: str, meta: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def _slave(app: AppContext, slave_id: int | None) -> int:
+def _slave(app: "AppContext", slave_id: int | None) -> int:
     return app.settings.default_slave_id if slave_id is None else slave_id
 
 
