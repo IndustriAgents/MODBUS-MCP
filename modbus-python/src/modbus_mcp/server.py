@@ -116,7 +116,9 @@ OWN_EXTRAS = ("REGISTER_MAP_FILE",)
 TARGET_VARIABLES = ("REGISTER_MAP_FILE", "MODBUS_DEFAULT_SLAVE_ID")
 PACKAGE_DIR = Path(__file__).resolve().parent
 _EXPORT_PREFIX = re.compile("^\\s*export\\s+", re.IGNORECASE)
-_PROJECT_NAME = re.compile('^name\\s*=\\s*"(?:industriagents-)?modbus-mcp"\\s*$', re.MULTILINE)
+_PROJECT_NAME = re.compile(
+    '^name\\s*=\\s*"(?:modbus-mcp-server|industriagents-modbus-mcp|modbus-mcp)"\\s*$', re.MULTILINE
+)
 
 
 def implicit_dotenv(package_dir: Path = PACKAGE_DIR) -> Path | None:
@@ -124,7 +126,8 @@ def implicit_dotenv(package_dir: Path = PACKAGE_DIR) -> Path | None:
 
     It is found relative to the package source (src/modbus_mcp -> ../../.env) and
     only when that directory is this project (its pyproject.toml names
-    industriagents-modbus-mcp, or its legacy modbus-mcp name). Never the working
+    modbus-mcp-server, or its earlier names industriagents-modbus-mcp and
+    modbus-mcp). Never the working
     directory or a parent directory: the working
     directory is wherever the MCP client launched the server, which may be an
     untrusted project, and settings such as the host or the tag map decide where

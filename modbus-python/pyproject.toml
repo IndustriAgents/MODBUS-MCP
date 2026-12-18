@@ -1,5 +1,5 @@
 [project]
-name = "industriagents-modbus-mcp"
+name = "modbus-mcp-server"
 version = "0.3.0"
 description = "An MCP server that standardizes and contextualizes Modbus data, enabling seamless integration of AI agents with industrial IoT systems."
 readme = "README.md"
@@ -27,8 +27,14 @@ dependencies = [
     "exceptiongroup>=1.0.2; python_version < '3.11'",
 ]
 
+[project.urls]
+Homepage = "https://github.com/IndustriAgents/MODBUS-MCP"
+Repository = "https://github.com/IndustriAgents/MODBUS-MCP"
+Issues = "https://github.com/IndustriAgents/MODBUS-MCP/issues"
+
 [project.scripts]
 modbus-mcp = "modbus_mcp.cli:main"
+modbus-mcp-server = "modbus_mcp.cli:main"
 
 [dependency-groups]
 dev = [

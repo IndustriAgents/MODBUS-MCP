@@ -326,45 +326,6 @@ wheels = [
 ]
 
 [[package]]
-name = "industriagents-modbus-mcp"
-version = "0.3.0"
-source = { editable = "." }
-dependencies = [
-    { name = "anyio" },
-    { name = "exceptiongroup", marker = "python_full_version < '3.11'" },
-    { name = "industriconnect-core" },
-    { name = "jsonschema" },
-    { name = "mcp", extra = ["cli"] },
-    { name = "pydantic" },
-    { name = "pymodbus", extra = ["serial"] },
-    { name = "python-dotenv" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-    { name = "ruff" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "anyio", specifier = ">=4.5" },
-    { name = "exceptiongroup", marker = "python_full_version < '3.11'", specifier = ">=1.0.2" },
-    { name = "industriconnect-core", git = "https://github.com/IndustriAgents/industriconnect-core?rev=eed5e0aba44c" },
-    { name = "jsonschema", specifier = ">=4.23,<5" },
-    { name = "mcp", extras = ["cli"], specifier = ">=1.22.0,<2" },
-    { name = "pydantic", specifier = ">=2.8.0,<2.13" },
-    { name = "pymodbus", extras = ["serial"], specifier = ">=3.9.2,<3.16" },
-    { name = "python-dotenv", specifier = ">=1.1.0" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pytest", specifier = ">=8" },
-    { name = "ruff", specifier = ">=0.16" },
-]
-
-[[package]]
 name = "industriconnect-core"
 version = "0.2.0a1"
 source = { git = "https://github.com/IndustriAgents/industriconnect-core?rev=eed5e0aba44c#eed5e0aba44c5468897152aaf414971922dfadb5" }
@@ -456,6 +417,45 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/d6/54/cfe61301667036ec958cb99bd3efefba235e65cdeb9c84d24a8293ba1d90/mdurl-0.1.2.tar.gz", hash = "sha256:bb413d29f5eea38f31dd4754dd7377d4465116fb207585f97bf925588687c1ba", size = 8729, upload-time = "2022-08-14T12:40:10.846Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b3/38/89ba8ad64ae25be8de66a6d463314cf1eb366222074cfda9ee839c56a4b4/mdurl-0.1.2-py3-none-any.whl", hash = "sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8", size = 9979, upload-time = "2022-08-14T12:40:09.779Z" },
+]
+
+[[package]]
+name = "modbus-mcp-server"
+version = "0.3.0"
+source = { editable = "." }
+dependencies = [
+    { name = "anyio" },
+    { name = "exceptiongroup", marker = "python_full_version < '3.11'" },
+    { name = "industriconnect-core" },
+    { name = "jsonschema" },
+    { name = "mcp", extra = ["cli"] },
+    { name = "pydantic" },
+    { name = "pymodbus", extra = ["serial"] },
+    { name = "python-dotenv" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "anyio", specifier = ">=4.5" },
+    { name = "exceptiongroup", marker = "python_full_version < '3.11'", specifier = ">=1.0.2" },
+    { name = "industriconnect-core", git = "https://github.com/IndustriAgents/industriconnect-core?rev=eed5e0aba44c" },
+    { name = "jsonschema", specifier = ">=4.23,<5" },
+    { name = "mcp", extras = ["cli"], specifier = ">=1.22.0,<2" },
+    { name = "pydantic", specifier = ">=2.8.0,<2.13" },
+    { name = "pymodbus", extras = ["serial"], specifier = ">=3.9.2,<3.16" },
+    { name = "python-dotenv", specifier = ">=1.1.0" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = ">=8" },
+    { name = "ruff", specifier = ">=0.16" },
 ]
 
 [[package]]

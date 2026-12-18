@@ -88,7 +88,7 @@ async def test_initialize_reports_this_server(mock, tmp_path) -> None:
     async with server(mock, tmp_path) as srv:
         info = srv.init.serverInfo
         assert info.name == "Modbus MCP Server"
-        assert info.version == version("industriagents-modbus-mcp")
+        assert info.version == version("modbus-mcp-server")
         assert srv.init.capabilities.tools is not None
         tools = (await srv.session.list_tools()).tools
         assert len(tools) == 7
@@ -418,7 +418,7 @@ def test_stdout_carries_only_json_rpc(mock, tmp_path) -> None:
     env = server_env(mock, MODBUS_WRITES_ENABLED="true", REGISTER_MAP_FILE=str(tags))
     responses, lines = raw_session(env)
     assert len(lines) >= len(EVERY_TOOL) + 5
-    assert responses[1]["result"]["serverInfo"]["version"] == version("industriagents-modbus-mcp")
+    assert responses[1]["result"]["serverInfo"]["version"] == version("modbus-mcp-server")
     results = envelopes(responses)
     failed = {k: v["error"] for k, v in results.items() if not v["success"]}
     assert set(failed) == {"invalid read_register"}, failed

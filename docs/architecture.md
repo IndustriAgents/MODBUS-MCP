@@ -156,13 +156,14 @@ TCP, UDP and serial/RTU use pymodbus. Four address tables remain distinct; addre
 ## Packages
 
 ```sh
-uvx --from industriagents-modbus-mcp==0.3.0 modbus-mcp
-npx -y industriagents-modbus-mcp@0.3.0
+uvx modbus-mcp-server
+npx -y modbus-mcp-server
 ```
 
-The distribution is deliberately prefixed: several generic protocol names on
-PyPI belong to other projects. Python import names and command names remain
-`modbus_mcp` and `modbus-mcp`. npm requires Node 20+ and uv; uv provisions a
+The distribution is `modbus-mcp-server`, named like OPC UA's `opcua-mcp-server`.
+0.3.0 and earlier were published as `industriagents-modbus-mcp`.
+The Python import name remains `modbus_mcp`, and both `modbus-mcp` and `modbus-mcp-server`
+start the server. npm requires Node 20+ and uv; uv provisions a
 compatible Python on first run. npm bundles a version-checked wheel and passes
 stdio, signals, environment and CLI arguments through to it. Network access is
 needed on first use to resolve Python dependencies. Native drivers/permissions

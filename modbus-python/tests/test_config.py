@@ -219,7 +219,7 @@ def _checkout(root, *, name="modbus-mcp", installed=False):
     return package
 
 
-@pytest.mark.parametrize("name", ["modbus-mcp", "industriagents-modbus-mcp"])
+@pytest.mark.parametrize("name", ["modbus-mcp-server", "industriagents-modbus-mcp", "modbus-mcp"])
 def test_the_implicit_env_is_only_the_projects_own(tmp_path, name) -> None:
     package = _checkout(tmp_path, name=name)
     (tmp_path / ".env").write_text("MODBUS_PORT=1\n")  # a parent of the project
@@ -241,7 +241,7 @@ def test_no_implicit_env_for_an_installed_package_or_another_project(tmp_path) -
     lookalike = tmp_path / "c" / "lib" / "site-packages" / "modbus_mcp"
     lookalike.mkdir(parents=True)
     (lookalike.parent.parent / "pyproject.toml").write_text(
-        '[project]\nname = "industriagents-modbus-mcp"\n'
+        '[project]\nname = "modbus-mcp-server"\n'
     )
     (lookalike.parent.parent / ".env").write_text("MODBUS_PORT=1\n")
     assert cli.implicit_dotenv(lookalike) is None
